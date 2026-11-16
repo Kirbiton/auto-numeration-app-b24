@@ -156,6 +156,44 @@ function isAllowedEndpoint(string $endpoint, string $domain): bool
     return true;
 }
 
+function formatDateTemplate(?string $format, DateTimeInterface $date): string
+{
+    $values = [
+        'd' => $date->format('d'),
+        'm' => $date->format('m'),
+        'M' => $date->format('F'),
+        'Y' => $date->format('Y'),
+    ];
+
+    // Названия месяцев на русском языке
+    $months = [
+        1 => 'января',
+        2 => 'февраля',
+        3 => 'марта',
+        4 => 'апреля',
+        5 => 'мая',
+        6 => 'июня',
+        7 => 'июля',
+        8 => 'августа',
+        9 => 'сентября',
+        10 => 'октября',
+        11 => 'ноября',
+        12 => 'декабря',
+    ];
+
+    $values['M'] = $months[(int) $date->format('n')];
+
+    if (!$format) {
+        return $date->format('d.m.Y');
+    }
+
+    return preg_replace_callback(
+        '/[dmMY]/',
+        static fn(array $matches): string => $values[$matches[0]],
+        $format
+    );
+}
+
 $rawBody = (string) file_get_contents('php://input');
 
 logMessage('INFO', 'Запрос', [
@@ -270,7 +308,7 @@ try {
     } else {
         logMessage('DEBUG', 'application_token совпадает');
     }
-    
+
     if ($itemId <= 0) {
         logMessage('WARN', 'В событии нет ID элемента');
         respond(200, ['ok' => true, 'message' => 'No item ID']);
@@ -306,7 +344,6 @@ try {
             if (is_array($typeResult) && (int) ($typeResult['type']['entityTypeId'] ?? 0) === $entityTypeId) {
                 $configId = (int) ($typeResult['type']['id'] ?? 0);
             }
-
         } catch (Throwable $e) {
             logMessage('WARN', 'crm.type.getByEntityTypeId не сработал', ['error' => $e->getMessage()]);
         }
@@ -365,7 +402,6 @@ try {
             ]);
             respond(200, ['ok' => true, 'message' => 'Field type is not numeric']);
         }
-
     } else {
         logMessage('INFO', 'Событие не обрабатывается', ['event' => $eventName]);
         respond(200, ['ok' => true, 'message' => 'Event ignored']);
@@ -403,7 +439,11 @@ try {
     $listResult = getResult(restCall($endpoint, 'crm.item.list', $accessToken, [
         'entityTypeId' => $entityTypeId,
         'select' => ['*'],
-        'filter' => ['<id' => $itemId],
+        'filter' => [
+            '<id' => $itemId,
+            '!=' . $camelFieldName => '',
+            '!=' . $fieldName => '',
+        ],
         'order' => ['id' => 'DESC'],
         'useOriginalUfNames' => 'Y',
         'start' => 0,
@@ -415,7 +455,7 @@ try {
     }, $items);
 
     $numerationValues = array_map(
-        function ($item) use ($camelFieldName,$fieldName) {
+        function ($item) use ($camelFieldName, $fieldName) {
             return $item[$camelFieldName] ?? $item[$fieldName] ?? 0;
         },
         $items
@@ -433,7 +473,7 @@ try {
 
     if (!$items) {
         logMessage('INFO', 'Предшественника нет - начинаем нумерацию');
-    } else{
+    } else {
         logMessage('INFO', 'Найден предшественник', [
             'entityTypeId' => $entityTypeId,
             'itemId' => $itemId,
@@ -444,31 +484,33 @@ try {
 
     $previousFieldValue += 1;
 
-    restCall($endpoint, 'crm.item.update', $accessToken, [
-        'entityTypeId' => $entityTypeId,
-        'id' => $itemId,
-        'fields' => [$fieldName => $previousFieldValue],
-        'useOriginalUfNames' => 'Y',
-    ]);
-
-    logMessage('INFO', 'Поле записано', [
-        'entityTypeId' => $entityTypeId,
-        'itemId' => $itemId,
-        'fieldName' => $fieldName,
-        'previousId' => $previousId,
-    ]);
-
     // INTEGER_AUTO_NUMERATION выше обновляется существующей логикой — её не меняем.
     // После этого формируем строковое значение: текст до + номер + текст после.
     if ($entityTypeId <= 4) {
         $stringFieldName = 'UF_CRM_' . STRING_FIELD_NAME;
+        $stringCamelName = 'ufCrmStringAutoNumeration';
         $configField = 'UF_CRM_' . CONFIG_FIELD_NAME;
         $configCamel = 'ufCrmConfigAutoNumeration';
     } else {
         $stringFieldName = 'UF_CRM_' . $configId . '_' . STRING_FIELD_NAME;
+        $stringCamelName = 'ufCrm' . $configId . '_' . STRING_FIELD_NAME;
         $configField = 'UF_CRM_' . $configId . '_' . CONFIG_FIELD_NAME;
         $configCamel = 'ufCrm' . $configId . '_' . CONFIG_FIELD_NAME;
     }
+
+    // restCall($endpoint, 'crm.item.update', $accessToken, [
+    //     'entityTypeId' => $entityTypeId,
+    //     'id' => $itemId,
+    //     'fields' => [$fieldName => $previousFieldValue],
+    //     'useOriginalUfNames' => 'Y',
+    // ]);
+
+    // logMessage('INFO', 'Поле записано', [
+    //     'entityTypeId' => $entityTypeId,
+    //     'itemId' => $itemId,
+    //     'fieldName' => $fieldName,
+    //     'previousId' => $previousId,
+    // ]);
 
     $itemResult = getResult(restCall($endpoint, 'crm.item.get', $accessToken, [
         'entityTypeId' => $entityTypeId,
@@ -486,44 +528,6 @@ try {
         return '';
     };
 
-    function formatDateTemplate(?string $format, DateTimeInterface $date): string
-    {
-        $values = [
-            'd' => $date->format('d'),
-            'm' => $date->format('m'),
-            'M' => $date->format('F'),
-            'Y' => $date->format('Y'),
-        ];
-
-        // Названия месяцев на русском языке
-        $months = [
-            1 => 'января',
-            2 => 'февраля',
-            3 => 'марта',
-            4 => 'апреля',
-            5 => 'мая',
-            6 => 'июня',
-            7 => 'июля',
-            8 => 'августа',
-            9 => 'сентября',
-            10 => 'октября',
-            11 => 'ноября',
-            12 => 'декабря',
-        ];
-
-        $values['M'] = $months[(int) $date->format('n')];
-
-        if (!$format) {
-            return $date->format('d.m.Y');
-        }
-
-        return preg_replace_callback(
-            '/[dmMY]/',
-            static fn(array $matches): string => $values[$matches[0]],
-            $format
-        );
-    }
-
 
     // $beforeText = $readUfValue($itemData, $textBeforeField, $beforeCamel);
     // $afterText = $readUfValue($itemData, $textAfterField, $afterCamel);
@@ -537,44 +541,93 @@ try {
         );
     }
 
-    $stringValue = $configJson['fullText'] ?? '';
-    $minNumber = (int) ($configJson['minNumber'] ?? 1);
-    $numberString = (string) $previousFieldValue;
-    $numberLength = strlen($numberString);
-    if ($numberLength < $minNumber) {
-        $numberString = str_pad($numberString, $minNumber, '0', STR_PAD_LEFT);
+    $previousStringValue = $readUfValue($itemData, $stringFieldName, $stringCamelName);
+    $NoOverwriteNumber = ($configJson['NoOverwriteNumber'] ?? 'N') === 'Y';
+    $continueInternalNumbering = ($configJson['continueInternalNumbering'] ?? 'N') === 'Y';
+
+    logMessage('INFO', 'Данные', [
+        'previousStringValue' => $previousStringValue,
+        'NoOverwriteNumber' => $NoOverwriteNumber,
+        'continueInternalNumbering' => $continueInternalNumbering,
+    ]);
+
+    if(!$NoOverwriteNumber || ($NoOverwriteNumber && ($previousStringValue === '' || $previousStringValue === null))){
+
+        logMessage('INFO', 'Действие', [
+            'action' => "Перезаписываем",
+        ]);
+
+        $stringValue = $configJson['fullText'] ?? '';
+        $minNumber = (int) ($configJson['minNumber'] ?? 1);
+
+        $numberString = (string) $previousFieldValue;
+        $numberLength = strlen($numberString);
+        if ($numberLength < $minNumber) {
+            $numberString = str_pad($numberString, $minNumber, '0', STR_PAD_LEFT);
+        }
+
+        $date = new DateTime();
+
+        $stringValue = preg_replace_callback(
+            '/\{\{ДАТА(?:~([^}]*))?\}\}/u',
+            static function (array $matches) use ($date): string {
+                return formatDateTemplate($matches[1] ?? '', $date);
+            },
+            $stringValue
+        );
+
+        $stringValue = str_replace(
+            '{{НОМЕР}}',
+            $numberString,
+            $stringValue
+        );
+        restCall($endpoint, 'crm.item.update', $accessToken, [
+            'entityTypeId' => $entityTypeId,
+            'id' => $itemId,
+            'fields' => [
+                $stringFieldName => $stringValue,
+                $fieldName => $previousFieldValue
+            ],
+            'useOriginalUfNames' => 'Y',
+        ]);
+
+        logMessage('INFO', 'Строковое поле записи сформировано', [
+            'entityTypeId' => $entityTypeId,
+            'itemId' => $itemId,
+            'fieldName' => $stringFieldName,
+            'number' => $previousFieldValue,
+            'value' => $stringValue,
+        ]);
+    }else if($NoOverwriteNumber && ($previousStringValue !== '' && $previousStringValue !== null) && $continueInternalNumbering){
+
+        logMessage('INFO', 'Действие', [
+            'action' => "Не перезаписываем, но продолжаем нумеровать",
+        ]);
+
+        restCall($endpoint, 'crm.item.update', $accessToken, [
+            'entityTypeId' => $entityTypeId,
+            'id' => $itemId,
+            'fields' => [
+                $fieldName => $previousFieldValue
+            ],
+            'useOriginalUfNames' => 'Y',
+        ]);
+
+        logMessage('INFO', 'Строковое поле записи сформировано', [
+            'entityTypeId' => $entityTypeId,
+            'itemId' => $itemId,
+            'fieldName' => $stringFieldName,
+            'number' => $previousFieldValue,
+        ]);
+
+    } else{
+        logMessage('INFO', 'Действие', [
+            'action' => "Не перезаписываем и не продолжаем нумеровать",
+        ]);
     }
 
-    $date = new DateTime();
 
-    $stringValue = preg_replace_callback(
-        '/\{\{ДАТА(?:~([^}]*))?\}\}/u',
-        static function (array $matches) use ($date): string {
-            return formatDateTemplate($matches[1] ?? '', $date);
-        },
-        $stringValue
-    );
 
-    $stringValue = str_replace(
-        '{{НОМЕР}}',
-        $numberString,
-        $stringValue
-    );
-
-    restCall($endpoint, 'crm.item.update', $accessToken, [
-        'entityTypeId' => $entityTypeId,
-        'id' => $itemId,
-        'fields' => [$stringFieldName => $stringValue],
-        'useOriginalUfNames' => 'Y',
-    ]);
-
-    logMessage('INFO', 'Строковое поле записи сформировано', [
-        'entityTypeId' => $entityTypeId,
-        'itemId' => $itemId,
-        'fieldName' => $stringFieldName,
-        'number' => $previousFieldValue,
-        'value' => $stringValue,
-    ]);
 
     respond(200, [
         'ok' => true,
@@ -582,7 +635,6 @@ try {
         'itemId' => $itemId,
         'previousId' => $previousId,
     ]);
-
 } catch (Throwable $e) {
     logMessage('ERROR', 'Исключение: ' . $e->getMessage(), [
         'class' => get_class($e),

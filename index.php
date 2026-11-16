@@ -63,7 +63,7 @@ header('Content-Type: text/html; charset=utf-8');
             </div>
           </div>
           <label class="switch">
-            <input type="checkbox" id="overwriteNumber">
+            <input type="checkbox" id="NoOverwriteNumber">
             <span class="slider"></span>
           </label>
         </div>
@@ -561,10 +561,10 @@ header('Content-Type: text/html; charset=utf-8');
 
     $('textFull').value = dataConfig == '' ? '{{НОМЕР}}' : dataConfig.fullText;
     $('minNumber').value = dataConfig == '' ? 1 : dataConfig.minNumber;
-    $('overwriteNumber').checked = dataConfig == '' ? false : dataConfig.overwriteNumber == "Y" ? true : false;
+    $('NoOverwriteNumber').checked = dataConfig == '' ? false : dataConfig.NoOverwriteNumber == "Y" ? true : false;
     $('continueInternalNumbering').checked = dataConfig == '' ? false : dataConfig.continueInternalNumbering == "Y" ? true : false;
 
-    if ($('overwriteNumber').checked) {
+    if ($('NoOverwriteNumber').checked) {
       $('continueInternalNumbering').disabled = false;
       $('spanCIN').classList.remove("disabled");
     } else {
@@ -705,7 +705,7 @@ header('Content-Type: text/html; charset=utf-8');
 
     const textValues = `{
       "fullText": "${$('textFull').value}",
-      "overwriteNumber": "${$('overwriteNumber').checked ? "Y" : "N"}",
+      "NoOverwriteNumber": "${$('NoOverwriteNumber').checked ? "Y" : "N"}",
       "continueInternalNumbering": "${$('continueInternalNumbering').checked ? "Y" : "N"}",
       "minNumber": ${$('minNumber').value}
     }`;
@@ -1081,8 +1081,8 @@ header('Content-Type: text/html; charset=utf-8');
     $('settingsSection').classList.toggle('collapsed');
   });
   $('deleteButton').addEventListener('click', deleteSelectedField);
-  $('overwriteNumber').addEventListener('change', () =>{
-    if ($('overwriteNumber').checked) {
+  $('NoOverwriteNumber').addEventListener('change', () =>{
+    if ($('NoOverwriteNumber').checked) {
       $('continueInternalNumbering').disabled = false;
       $('spanCIN').classList.remove("disabled");
     } else {

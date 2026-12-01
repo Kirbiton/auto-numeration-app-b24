@@ -544,6 +544,7 @@ try {
     $previousStringValue = $readUfValue($itemData, $stringFieldName, $stringCamelName);
     $NoOverwriteNumber = ($configJson['NoOverwriteNumber'] ?? 'N') === 'Y';
     $continueInternalNumbering = ($configJson['continueInternalNumbering'] ?? 'N') === 'Y';
+    $newDateNumeration = $configJson['newDateNumeration'] ?? 'none';
 
     logMessage('INFO', 'Данные', [
         'previousStringValue' => $previousStringValue,

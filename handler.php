@@ -1,4 +1,8 @@
 <?php
+
+/**
+ * ПЕРЕМЕННЫЕ И КОНСТАНТЫ
+ */
 const HANDLER_SECRET = 'b3faf5b59faee6b97dced60141d976d0984dab72496639c2';
 const APP_TOKEN_OPTION = 'auto_numeration_application_token';
 const ALLOWED_DOMAINS = [];
@@ -21,6 +25,10 @@ const NUMERIC_FIELD_TYPES = ['integer', 'double'];
 $requestId = substr(bin2hex(random_bytes(4)), 0, 8);
 $startedAt = microtime(true);
 header('Content-Type: application/json; charset=utf-8');
+
+/**
+ * ФУНКЦИИ
+ */
 
 function maskToken(string $value): string
 {
@@ -71,8 +79,6 @@ function restCall(string $endpoint, string $method, string $accessToken, array $
     $loggedParams = $params;
     $params['auth'] = $accessToken;
 
-    logMessage('DEBUG', 'REST -> ' . $method, ['params' => $loggedParams]);
-
     $callStartedAt = microtime(true);
     $ch = curl_init($url);
 
@@ -122,12 +128,6 @@ function restCall(string $endpoint, string $method, string $accessToken, array $
 
         throw new RuntimeException($error . ': ' . $description);
     }
-
-    logMessage('DEBUG', 'REST <- ' . $method . ': OK', [
-        'httpCode' => $httpCode,
-        'durationMs' => $durationMs,
-        'total' => $json['total'] ?? null,
-    ]);
 
     return $json;
 }
@@ -243,19 +243,6 @@ $applicationToken = (string) ($auth['application_token'] ?? '');
 $endpoint = (string) ($auth['client_endpoint'] ?? '');
 $domain = (string) ($auth['domain'] ?? '');
 
-logMessage('INFO', 'Событие ' . $eventName, [
-    'bodyFormat' => $bodyFormat,
-    'eventHandlerId' => $eventData['event_handler_id'] ?? null,
-    'ts' => $eventData['ts'] ?? null,
-    'fields' => $fields,
-    'domain' => $domain,
-    'memberId' => $auth['member_id'] ?? null,
-    'userId' => $auth['user_id'] ?? null,
-    'endpoint' => $endpoint,
-    'accessToken' => maskToken($accessToken),
-    'applicationToken' => maskToken($applicationToken),
-]);
-
 if ($accessToken === '' || $applicationToken === '' || $endpoint === '') {
     logMessage('WARN', 'В событии отсутствуют необходимые данные авторизации');
     respond(401, ['ok' => false, 'error' => 'Event authorization data is missing']);
@@ -281,8 +268,6 @@ try {
             'options' => [APP_TOKEN_OPTION => $applicationToken],
         ]);
 
-        logMessage('INFO', 'application_token сохранён по событию ' . $eventName);
-
         respond(200, ['ok' => true, 'message' => 'Application token saved']);
     }
 
@@ -291,9 +276,6 @@ try {
     ]));
 
     if (!is_string($storedToken) || $storedToken === '') {
-        logMessage('INFO', 'application_token ещё не сохранён - сохраняем при первом событии', [
-            'applicationToken' => maskToken($applicationToken),
-        ]);
 
         restCall($endpoint, 'app.option.set', $accessToken, [
             'options' => [APP_TOKEN_OPTION => $applicationToken],
@@ -305,8 +287,6 @@ try {
         ]);
 
         respond(403, ['ok' => false, 'error' => 'Invalid application token']);
-    } else {
-        logMessage('DEBUG', 'application_token совпадает');
     }
 
     if ($itemId <= 0) {
@@ -321,11 +301,6 @@ try {
     if (isset(STANDARD_EVENTS[$eventName])) {
         $entityTypeId = STANDARD_EVENTS[$eventName]['entityTypeId'];
         $fieldName = STANDARD_EVENTS[$eventName]['fieldName'];
-        logMessage('INFO', 'Стандартная сущность', [
-            'entityTypeId' => $entityTypeId,
-            'fieldName' => $fieldName,
-            'itemId' => $itemId,
-        ]);
     } elseif ($eventName === 'ONCRMDYNAMICITEMADD') {
         $entityTypeId = (int) ($fields['ENTITY_TYPE_ID'] ?? 0);
 
@@ -349,7 +324,6 @@ try {
         }
 
         if ($configId <= 0) {
-            logMessage('DEBUG', 'crm.type.get не дал конфигурацию - ищем через crm.type.list');
             $typesResult = getResult(restCall($endpoint, 'crm.type.list', $accessToken, [
                 'filter' => ['entityTypeId' => $entityTypeId],
             ]));
@@ -369,13 +343,6 @@ try {
 
         $fieldName = 'UF_CRM_' . $configId . '_' . INT_FIELD_NAME;
 
-        logMessage('INFO', 'Смарт-процесс', [
-            'entityTypeId' => $entityTypeId,
-            'configId' => $configId,
-            'fieldName' => $fieldName,
-            'itemId' => $itemId,
-        ]);
-
         $configResult = getResult(restCall($endpoint, 'userfieldconfig.list', $accessToken, [
             'moduleId' => 'crm',
             'filter' => ['entityId' => 'CRM_' . $configId],
@@ -391,7 +358,6 @@ try {
         }
 
         if ($foundType === null) {
-            logMessage('INFO', 'Поле у смарт-процесса не создано - пропускаем', ['fieldName' => $fieldName]);
             respond(200, ['ok' => true, 'message' => 'Field is not configured']);
         }
 
@@ -403,30 +369,17 @@ try {
             respond(200, ['ok' => true, 'message' => 'Field type is not numeric']);
         }
     } else {
-        logMessage('INFO', 'Событие не обрабатывается', ['event' => $eventName]);
         respond(200, ['ok' => true, 'message' => 'Event ignored']);
     }
 
     function toCamelCaseUf(string $fieldName): string
     {
         if (preg_match('/^UF_CRM_(\d+)_(.+)$/i', $fieldName, $matches)) {
-            return 'ufCrm' . $matches[1] . '_' . $matches[2];
+            $parts = array_map('strtolower', explode('_', $matches[2]));
+            return 'ufCrm' . $matches[1] . implode('', array_map('ucfirst', $parts));
         }
 
-        if (strtoupper($fieldName) === "UF_CRM_" . INT_FIELD_NAME) {
-            return 'ufCrmIntegerAutoNumeration';
-        }
-
-        return $fieldName;
-    }
-
-    function toCamelCaseUfTogether(string $fieldName): string
-    {
-        if (preg_match('/^UF_CRM_(\d+)_(.+)$/i', $fieldName, $matches)) {
-            return 'ufCrm' . $matches[1] . '_' . $matches[2];
-        }
-
-        if (strtoupper($fieldName) === "UF_CRM_" . INT_FIELD_NAME) {
+        if (strtoupper($fieldName) === 'UF_CRM_' . INT_FIELD_NAME) {
             return 'ufCrmIntegerAutoNumeration';
         }
 
@@ -434,58 +387,63 @@ try {
     }
 
     $camelFieldName = toCamelCaseUf($fieldName);
-    logMessage('DEBUG', 'Наше поля вида Camel', [$fieldName => $camelFieldName]);
-    // 'id', $camelFieldName, $fieldName, 'UF_CRM_32_INTEGER_AUTO_NUMERATION'
-    $listResult = getResult(restCall($endpoint, 'crm.item.list', $accessToken, [
-        'entityTypeId' => $entityTypeId,
-        'select' => ['*'],
-        'filter' => [
-            '<id' => $itemId,
-            '!=' . $camelFieldName => '',
-            '!=' . $fieldName => '',
-        ],
-        'order' => ['id' => 'DESC'],
-        'useOriginalUfNames' => 'Y',
-        'start' => 0,
-    ]));
-    $items = is_array($listResult) ? ($listResult['items'] ?? []) : [];
 
-    $candidateIds = array_map(function ($item) {
-        return (int) ($item['id'] ?? $item['ID'] ?? 0);
-    }, $items);
+    $readNumerationValue = static function (array $item) use ($fieldName, $camelFieldName): ?int {
+        foreach ([$fieldName, strtoupper($fieldName), $camelFieldName] as $key) {
+            if (array_key_exists($key, $item) && $item[$key] !== null && $item[$key] !== '' && is_numeric($item[$key])) {
+                return (int) $item[$key];
+            }
+        }
+        return null;
+    };
 
-    $numerationValues = array_map(
-        function ($item) use ($camelFieldName, $fieldName) {
-            return $item[$camelFieldName] ?? $item[$fieldName] ?? 0;
-        },
-        $items
-    );
+    $previousItem = null;
+    $previousFieldValue = 0;
+    $previousCreatedTime = null;
+    $start = 0;
+    $itemsScanned = 0;
 
-    logMessage('DEBUG', 'Кандидаты в предшественники', [
-        'count' => count($items),
-        'firstIds' => array_slice($candidateIds, 0, 5),
-        'firstNumerations' => array_slice($numerationValues, 0, 5),
-        'firstItemKeys' => $items ? array_keys($items[0]) : [],
-    ]);
-
-    $previousId = $candidateIds[0] ?? 0;
-    $previousFieldValue = $numerationValues[0] ?? 0;
-
-    if (!$items) {
-        logMessage('INFO', 'Предшественника нет - начинаем нумерацию');
-    } else {
-        logMessage('INFO', 'Найден предшественник', [
+    do {
+        $listResponse = restCall($endpoint, 'crm.item.list', $accessToken, [
             'entityTypeId' => $entityTypeId,
-            'itemId' => $itemId,
-            'previousId' => $previousId,
-            'previousFieldValue' => $previousFieldValue,
+            'select' => ['*'],
+            'filter' => ['<id' => $itemId],
+            'order' => ['id' => 'DESC'],
+            'useOriginalUfNames' => 'Y',
+            'start' => $start,
         ]);
-    }
+
+        $listResult = getResult($listResponse);
+        $items = is_array($listResult) ? ($listResult['items'] ?? []) : [];
+
+        foreach ($items as $item) {
+            $itemsScanned++;
+            $value = $readNumerationValue($item);
+
+            if ($value !== null) {
+                $previousItem = $item;
+                $previousFieldValue = $value;
+                $previousCreatedTime = $item['createdTime'] ?? $item['DATE_CREATE'] ?? $item['dateCreate'] ?? null;
+                break;
+            }
+        }
+
+        $next = $listResponse['next'] ?? ($listResult['next'] ?? null);
+
+        if ($previousItem !== null || $next === null) {
+            break;
+        }
+
+        $start = (int) $next;
+    } while (true);
+
+    $previousId = (int) ($previousItem['id'] ?? $previousItem['ID'] ?? 0);
 
     $previousFieldValue += 1;
 
-    // INTEGER_AUTO_NUMERATION выше обновляется существующей логикой — её не меняем.
-    // После этого формируем строковое значение: текст до + номер + текст после.
+    $currentDate = new DateTime();
+    $previousCreatedDate = $previousCreatedTime ? new DateTime($previousCreatedTime) : null;
+
     if ($entityTypeId <= 4) {
         $stringFieldName = 'UF_CRM_' . STRING_FIELD_NAME;
         $stringCamelName = 'ufCrmStringAutoNumeration';
@@ -493,31 +451,201 @@ try {
         $configCamel = 'ufCrmConfigAutoNumeration';
     } else {
         $stringFieldName = 'UF_CRM_' . $configId . '_' . STRING_FIELD_NAME;
-        $stringCamelName = 'ufCrm' . $configId . '_' . STRING_FIELD_NAME;
+        $stringCamelName = 'ufCrm' . $configId . 'StringAutoNumeration';
         $configField = 'UF_CRM_' . $configId . '_' . CONFIG_FIELD_NAME;
-        $configCamel = 'ufCrm' . $configId . '_' . CONFIG_FIELD_NAME;
+        $configCamel = 'ufCrm' . $configId . 'ConfigAutoNumeration';
     }
-
-    // restCall($endpoint, 'crm.item.update', $accessToken, [
-    //     'entityTypeId' => $entityTypeId,
-    //     'id' => $itemId,
-    //     'fields' => [$fieldName => $previousFieldValue],
-    //     'useOriginalUfNames' => 'Y',
-    // ]);
-
-    // logMessage('INFO', 'Поле записано', [
-    //     'entityTypeId' => $entityTypeId,
-    //     'itemId' => $itemId,
-    //     'fieldName' => $fieldName,
-    //     'previousId' => $previousId,
-    // ]);
 
     $itemResult = getResult(restCall($endpoint, 'crm.item.get', $accessToken, [
         'entityTypeId' => $entityTypeId,
         'id' => $itemId,
-        'useOriginalUfNames' => 'Y',
     ]));
     $itemData = is_array($itemResult) ? ($itemResult['item'] ?? $itemResult) : [];
+
+    $fieldsResult = getResult(restCall($endpoint, 'crm.item.fields', $accessToken, ['entityTypeId' => $entityTypeId,]));
+    $fieldsInfo = $fieldsResult['fields'] ?? [];
+
+
+    $entityIdMap = [1 => 'CRM_LEAD', 2 => 'CRM_DEAL', 3 => 'CRM_CONTACT', 4 => 'CRM_COMPANY'];
+    $userFieldEntityId = $entityIdMap[$entityTypeId] ?? 'CRM_' . $entityTypeId;
+
+    $enumCache = [];
+    $userCache = [];
+    $crmCache = [];
+
+    $crmEntityTypeMap = [
+        1 => ['method' => 'crm.lead.get', 'titleField' => 'TITLE'],
+        2 => ['method' => 'crm.deal.get', 'titleField' => 'TITLE'],
+        3 => ['method' => 'crm.contact.get', 'titleField' => 'NAME'],
+        4 => ['method' => 'crm.company.get', 'titleField' => 'TITLE'],
+    ];
+
+    $getCrmEntityTitle = static function (int $entityTypeId, string $id) use ($endpoint, $accessToken, $crmEntityTypeMap) {
+        if (isset($crmEntityTypeMap[$entityTypeId])) {
+            $config = $crmEntityTypeMap[$entityTypeId];
+            $result = getResult(restCall($endpoint, $config['method'], $accessToken, ['id' => $id]));
+            if ($entityTypeId === 3) return trim(($result['NAME'] ?? '') . ' ' . ($result['LAST_NAME'] ?? ''));
+            return $result[$config['titleField']] ?? '';
+        }
+
+        $result = getResult(restCall($endpoint, 'crm.item.get', $accessToken, ['entityTypeId' => $entityTypeId, 'id' => $id]));
+        return $result['item']['title'] ?? $result['title'] ?? '';
+    };
+
+    $getCrmEntityTypeId = static function (string $entityKey): int {
+        $map = [
+            'L' => 1,
+            'LEAD' => 1,
+            'D' => 2,
+            'DEAL' => 2,
+            'C' => 3,
+            'CONTACT' => 3,
+            'CO' => 4,
+            'COMPANY' => 4,
+            'I' => 5,
+            'INVOICE' => 5,
+            'Q' => 7,
+            'QUOTE' => 7,
+            'RQ' => 8,
+            'REQUISITE' => 8,
+            'O' => 14,
+            'ORDER' => 14,
+            'SI' => 31,
+            'SMART_INVOICE' => 31,
+            'DO' => 36,
+            'SMART_DOCUMENT' => 36,
+            'SBD' => 39,
+            'SMART_B2E_DOC' => 39,
+        ];
+        $entityKey = strtoupper($entityKey);
+        if (isset($map[$entityKey])) return $map[$entityKey];
+        if (preg_match('/^DYNAMIC_(\d+)$/', $entityKey, $matches)) return (int) $matches[1];
+        return 0;
+    };
+
+    $resolveFieldValue = static function ($value, string $type, string $fieldId, array $fieldInfo) use ($endpoint, $accessToken, &$enumCache, &$userCache, &$crmCache, $getCrmEntityTitle, $getCrmEntityTypeId) {
+        if ($value === null || $value === '') return $value;
+
+        $isArray = is_array($value);
+        $values = $isArray ? $value : [$value];
+        $resolved = [];
+
+        foreach ($values as $item) {
+            if ($item === null || $item === '' || $item === 0 || $item === '0') {
+                $resolved[] = '';
+                continue;
+            }
+
+            $id = (string) $item;
+            $resultValue = $item;
+
+            if ($type === 'date' || $type === 'datetime') {
+                try {
+                    $resultValue = (new DateTime($id))->format($type === 'date' ? 'Y.m.d' : 'Y.m.d H:i:s');
+                } catch (Throwable $e) {
+                    $resultValue = $item;
+                }
+            } elseif ($type === 'enumeration') {
+                if (!isset($enumCache[$fieldId])) {
+                    $enumCache[$fieldId] = [];
+                    foreach (($fieldInfo['items'] ?? []) as $enumItem) {
+                        $enumId = (string) ($enumItem['ID'] ?? $enumItem['id'] ?? '');
+                        $enumValue = $enumItem['VALUE'] ?? $enumItem['value'] ?? null;
+                        if ($enumId !== '' && $enumValue !== null) $enumCache[$fieldId][$enumId] = $enumValue;
+                    }
+                }
+
+                $resultValue = $enumCache[$fieldId][$id] ?? $item;
+            } elseif ($type === 'user') {
+                if (!array_key_exists($id, $userCache)) {
+                    $userResult = getResult(restCall($endpoint, 'user.get', $accessToken, ['filter' => ['ID' => $id]]));
+                    $user = $userResult[0] ?? $userResult;
+                    $userCache[$id] = trim(implode(' ', array_filter([$user['NAME'] ?? '', $user['LAST_NAME'] ?? '', $user['SECOND_NAME'] ?? ''])));
+                }
+
+                $resultValue = $userCache[$id] !== '' ? $userCache[$id] : $item;
+            } elseif ($type === 'crm_entity') {
+                $entityTypeId = (int) ($fieldInfo['settings']['parentEntityTypeId'] ?? 0);
+                $cacheKey = 'crm:' . $entityTypeId . ':' . $id;
+
+                if ($entityTypeId > 0) {
+                    if (!array_key_exists($cacheKey, $crmCache)) $crmCache[$cacheKey] = $getCrmEntityTitle($entityTypeId, $id);
+                    $resultValue = $crmCache[$cacheKey] !== '' ? $crmCache[$cacheKey] : $item;
+                }
+            } elseif ($type === 'crm') {
+                $entityKey = '';
+                $entityId = $id;
+
+                if (preg_match('/^(T([0-9a-f]+)|([A-Z]+))_(\d+)$/i', $id, $matches)) {
+                    if (!empty($matches[2])) {
+                        $entityTypeId = hexdec($matches[2]);
+                    } else {
+                        $entityTypeId = $getCrmEntityTypeId(strtoupper($matches[3]));
+                    }
+                    $entityId = $matches[4];
+                } else {
+                    $allowedTypes = array_keys(array_filter($fieldInfo['settings'] ?? [], static fn($setting) => $setting === 'Y' || $setting === true || $setting === 1));
+                    $entityTypeId = count($allowedTypes) === 1 ? $getCrmEntityTypeId($allowedTypes[0]) : 0;
+                }
+
+                if ($entityTypeId > 0) {
+                    $cacheKey = 'crm:' . $entityTypeId . ':' . $entityId;
+
+                    if (!array_key_exists($cacheKey, $crmCache)) {
+                        $crmCache[$cacheKey] = $getCrmEntityTitle($entityTypeId, $entityId);
+                    }
+
+                    $resultValue = $crmCache[$cacheKey] !== '' ? $crmCache[$cacheKey] : $item;
+                }
+            } elseif (in_array($type, ['crm_deal', 'crm_lead', 'crm_contact', 'crm_company'], true)) {
+                $methodMap = [
+                    'crm_deal' => ['crm.deal.get', 'TITLE'],
+                    'crm_lead' => ['crm.lead.get', 'TITLE'],
+                    'crm_contact' => ['crm.contact.get', 'NAME'],
+                    'crm_company' => ['crm.company.get', 'TITLE']
+                ];
+
+                [$method, $titleField] = $methodMap[$type];
+                $cacheKey = $type . ':' . $id;
+
+                if (!array_key_exists($cacheKey, $crmCache)) {
+                    $crmResult = getResult(restCall($endpoint, $method, $accessToken, ['id' => $id]));
+
+                    if ($type === 'crm_contact') {
+                        $crmCache[$cacheKey] = trim(($crmResult['NAME'] ?? '') . ' ' . ($crmResult['LAST_NAME'] ?? ''));
+                    } else {
+                        $crmCache[$cacheKey] = $crmResult[$titleField] ?? '';
+                    }
+                }
+
+                $resultValue = $crmCache[$cacheKey] !== '' ? $crmCache[$cacheKey] : $item;
+            }
+
+            $resolved[] = $resultValue;
+        }
+
+        return $isArray ? $resolved : ($resolved[0] ?? null);
+    };
+
+
+    $itemFields = [];
+    $resolvedFieldValues = [];
+
+    foreach ($fieldsInfo as $fieldId => $fieldInfo) {
+        $type = strtolower($fieldInfo['type'] ?? $fieldInfo['userTypeId'] ?? '');
+        $value = $itemData[$fieldId] ?? null;
+
+        $value = $resolveFieldValue($value, $type, $fieldId, $fieldInfo);
+
+        $itemFields[] = [
+            'id' => $fieldId,
+            'name' => $fieldInfo['title'] ?? $fieldInfo['formLabel'] ?? $fieldId,
+            'type' => $type,
+            'value' => $value
+        ];
+
+        $resolvedFieldValues[$fieldId] = $value;
+    }
 
     $readUfValue = static function (array $item, string $originalName, string $camelName): string {
         foreach ([$originalName, strtoupper($originalName), $camelName] as $key) {
@@ -528,35 +656,32 @@ try {
         return '';
     };
 
-
-    // $beforeText = $readUfValue($itemData, $textBeforeField, $beforeCamel);
-    // $afterText = $readUfValue($itemData, $textAfterField, $afterCamel);
-
     $configText = $readUfValue($itemData, $configField, $configCamel);
     $configJson = json_decode($configText, true);
 
-    if (json_last_error() !== JSON_ERROR_NONE) {
-        throw new \RuntimeException(
-            'Ошибка JSON: ' . json_last_error_msg()
-        );
+    if (json_last_error() !== JSON_ERROR_NONE || !is_array($configJson) || !isset($configJson['fullText'])) {
+        throw new RuntimeException('Конфигурация автонумерации отсутствует или имеет неверный формат: ' . json_last_error_msg());
     }
 
     $previousStringValue = $readUfValue($itemData, $stringFieldName, $stringCamelName);
-    $NoOverwriteNumber = ($configJson['NoOverwriteNumber'] ?? 'N') === 'Y';
+    $noOverwriteNumber = ($configJson['noOverwriteNumber'] ?? 'N') === 'Y';
     $continueInternalNumbering = ($configJson['continueInternalNumbering'] ?? 'N') === 'Y';
     $newDateNumeration = $configJson['newDateNumeration'] ?? 'none';
 
-    logMessage('INFO', 'Данные', [
-        'previousStringValue' => $previousStringValue,
-        'NoOverwriteNumber' => $NoOverwriteNumber,
-        'continueInternalNumbering' => $continueInternalNumbering,
-    ]);
+    if ($previousCreatedDate !== null) {
+        if ($newDateNumeration === 'day' && $currentDate->format('d.m.Y') !== $previousCreatedDate->format('d.m.Y')) {
+            logMessage('INFO', 'Действие', ['action' => 'Дни не равны']);
+            $previousFieldValue = 1;
+        } elseif ($newDateNumeration === 'month' && $currentDate->format('m.Y') !== $previousCreatedDate->format('m.Y')) {
+            logMessage('INFO', 'Действие', ['action' => 'Месяцы не равны']);
+            $previousFieldValue = 1;
+        } elseif ($newDateNumeration === 'year' && $currentDate->format('Y') !== $previousCreatedDate->format('Y')) {
+            logMessage('INFO', 'Действие', ['action' => 'Годы не равны']);
+            $previousFieldValue = 1;
+        }
+    }
 
-    if(!$NoOverwriteNumber || ($NoOverwriteNumber && ($previousStringValue === '' || $previousStringValue === null))){
-
-        logMessage('INFO', 'Действие', [
-            'action' => "Перезаписываем",
-        ]);
+    if (!$noOverwriteNumber || ($noOverwriteNumber && ($previousStringValue === '' || $previousStringValue === null))) {
 
         $stringValue = $configJson['fullText'] ?? '';
         $minNumber = (int) ($configJson['minNumber'] ?? 1);
@@ -577,6 +702,23 @@ try {
             $stringValue
         );
 
+        $stringValue = preg_replace_callback(
+            '/\{\{ПОЛЕ~([^}]+)\}\}/u',
+            static function (array $matches) use ($resolvedFieldValues): string {
+                $fieldId = trim($matches[1]);
+
+                foreach ($resolvedFieldValues as $id => $value) {
+                    if (strcasecmp($id, $fieldId) === 0) {
+                        if ($value === null) return '';
+                        return is_array($value) ? implode(', ', array_map('strval', $value)) : (string) $value;
+                    }
+                }
+
+                return $matches[0];
+            },
+            $stringValue
+        );
+
         $stringValue = str_replace(
             '{{НОМЕР}}',
             $numberString,
@@ -591,19 +733,7 @@ try {
             ],
             'useOriginalUfNames' => 'Y',
         ]);
-
-        logMessage('INFO', 'Строковое поле записи сформировано', [
-            'entityTypeId' => $entityTypeId,
-            'itemId' => $itemId,
-            'fieldName' => $stringFieldName,
-            'number' => $previousFieldValue,
-            'value' => $stringValue,
-        ]);
-    }else if($NoOverwriteNumber && ($previousStringValue !== '' && $previousStringValue !== null) && $continueInternalNumbering){
-
-        logMessage('INFO', 'Действие', [
-            'action' => "Не перезаписываем, но продолжаем нумеровать",
-        ]);
+    } else if ($noOverwriteNumber && ($previousStringValue !== '' && $previousStringValue !== null) && $continueInternalNumbering) {
 
         restCall($endpoint, 'crm.item.update', $accessToken, [
             'entityTypeId' => $entityTypeId,
@@ -613,22 +743,7 @@ try {
             ],
             'useOriginalUfNames' => 'Y',
         ]);
-
-        logMessage('INFO', 'Строковое поле записи сформировано', [
-            'entityTypeId' => $entityTypeId,
-            'itemId' => $itemId,
-            'fieldName' => $stringFieldName,
-            'number' => $previousFieldValue,
-        ]);
-
-    } else{
-        logMessage('INFO', 'Действие', [
-            'action' => "Не перезаписываем и не продолжаем нумеровать",
-        ]);
-    }
-
-
-
+    } 
 
     respond(200, [
         'ok' => true,

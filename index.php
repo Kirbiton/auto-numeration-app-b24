@@ -71,17 +71,17 @@ header('Content-Type: text/html; charset=utf-8');
                 </div>
                 <div class="reference-item">
                   <code>{{ПОЛЕ}}</code>
-                  <span>Подставляет данные из выбранного поля. Поле должно быть одним из следующих типов:</span>
-                  <span>Адрес, да/нет, дата, дата/время, деньги, список, ссылка, строка, число</span>
+                  <span>Подставляет значение выбранного поля. Для большинства типов полей подставляется сохранённое значение.</span>
+                  <span>Для полей типов «список», «пользователь», «сделка», «лид», «контакт» и «компания» подставляется название элемента вместо его ID.</span>
                   <code class="attention">ВАЖНО! Поле должно быть заполнено при создании элемента</code>
                 </div>
                 <div class="reference-item">
                   <strong>Формат поля</strong>
-                  <span>Можно указать собственный формат: <code>{{ПОЛЕ~TITLE}}</code></span>
+                  <span>Можно указать собственный формат: <code>{{ПОЛЕ~title}}</code></span>
                 </div>
                 <div class="reference-example">
                   <span>Пример:</span>
-                  <code>{{ПОЛЕ~TITLE}}/{{ПОЛЕ~UF_CRM_12_1234567}}</code>
+                  <code>{{ПОЛЕ~title}}/{{ПОЛЕ~ufCrm8_1796101274571}}</code>
                   <span>→</span>
                   <code>Сделка#1/Тестовый текст</code>
                 </div>
@@ -147,7 +147,7 @@ header('Content-Type: text/html; charset=utf-8');
               <small>Если поле уже заполнено, оставить его значение без изменений</small>
             </span>
             <span class="switch">
-              <input type="checkbox" id="NoOverwriteNumber">
+              <input type="checkbox" id="noOverwriteNumber">
               <span class="slider"></span>
             </span>
           </label>
@@ -185,14 +185,20 @@ header('Content-Type: text/html; charset=utf-8');
       <div id="configured" class="muted">Проверка…</div>
       <div id="unconfigured" class="muted" hidden>Проверка…</div>
 
+
     </section>
+    <button id="migrateButton" type="button" class="secondary" disabled>
+      <i data-lucide="refresh-cw"></i> Обновить старую версию
+    </button>
   </div>
 
   <script>
     (function() {
       'use strict';
       lucide.createIcons();
-      // Переменные
+      /**
+       * ПЕРЕМЕННЫЕ И КОНСТАНТЫ
+       */
       const INT_FIELD_NAME = 'INTEGER_AUTO_NUMERATION';
       const STRING_FIELD_NAME = 'STRING_AUTO_NUMERATION';
       const CONFIG_FIELD_NAME = 'CONFIG_AUTO_NUMERATION';
@@ -217,11 +223,13 @@ header('Content-Type: text/html; charset=utf-8');
         }
       ];
       const HANDLER_URL = 'https://bg59.online/Apps/test-b24-document-info/handler.php?key=b3faf5b59faee6b97dced60141d976d0984dab72496639c2';
+      const OLD_HANDLER_URL = 'https://bitrix.bg59.online/Apps/AutoNumerationApp/handler.php?key=b3faf5b59faee6b97dced60141d976d0984dab72496639c2';
       const NUMERIC_TYPES = ['integer', 'double'];
       const LOG_PREFIX = '[Integer auto numeration]';
       const STANDARD_ENTITIES = [{
           key: 'deal',
           title: 'Сделки',
+          entityTypeId: 2,
           method: 'crm.deal.userfield.list',
           addMethod: 'crm.deal.userfield.add',
           event: 'ONCRMDEALADD'
@@ -229,6 +237,7 @@ header('Content-Type: text/html; charset=utf-8');
         {
           key: 'lead',
           title: 'Лиды',
+          entityTypeId: 1,
           method: 'crm.lead.userfield.list',
           addMethod: 'crm.lead.userfield.add',
           event: 'ONCRMLEADADD'
@@ -236,6 +245,7 @@ header('Content-Type: text/html; charset=utf-8');
         {
           key: 'contact',
           title: 'Контакты',
+          entityTypeId: 3,
           method: 'crm.contact.userfield.list',
           addMethod: 'crm.contact.userfield.add',
           event: 'ONCRMCONTACTADD'
@@ -243,6 +253,7 @@ header('Content-Type: text/html; charset=utf-8');
         {
           key: 'company',
           title: 'Компании',
+          entityTypeId: 4,
           method: 'crm.company.userfield.list',
           addMethod: 'crm.company.userfield.add',
           event: 'ONCRMCOMPANYADD'
@@ -262,13 +273,11 @@ header('Content-Type: text/html; charset=utf-8');
       $('dateExample').textContent = formatDateTemplate('Y-m-d', new Date());
 
 
-      // Функции
+      /**
+       * ФУНКЦИИ
+       */
 
-      function isSupportedFieldType(field) {
-        const type = String(field.USER_TYPE_ID || field.userTypeId || '').toLowerCase();
-        return ['address', 'boolean', 'date', 'datetime', 'money', 'enumeration', 'url', 'string', 'integer', 'double'].includes(type);
-      }
-
+      // Рендер справочника полей
       function renderEntityFieldsReference(search = '') {
         const container = $('entityFieldsList');
         if (!container) return;
@@ -293,7 +302,11 @@ header('Content-Type: text/html; charset=utf-8');
           const id = document.createElement('span');
           id.textContent = field.id;
 
-          button.append(name, id);
+          const type = document.createElement('span');
+          type.textContent = field.type || 'unknown';
+          type.className = 'entity-field-type';
+
+          button.append(name, id, type);
 
           button.addEventListener('click', () => {
             const template = `{{ПОЛЕ~${field.id}}}`;
@@ -341,12 +354,11 @@ header('Content-Type: text/html; charset=utf-8');
 
       function setBusy(value) {
         busy = value;
-        $('createButton').disabled = value || !$('entitySelect').value;
+        updateCreateButton();
         $('entitySelect').disabled = value;
-        $('deleteButton').disabled = value || !$('entitySelect').value;
-        $('settingButton').disabled = value || !$('entitySelect').value;
       }
 
+      // Отправка api запроса
       function apiPage(method, params = {}) {
         const startedAt = performance.now();
         return new Promise((resolve, reject) => {
@@ -400,64 +412,68 @@ header('Content-Type: text/html; charset=utf-8');
       function requiredEventFor(entity) {
         return entity.kind === 'smart' ? SMART_EVENT : entity.event;
       }
+
+      // Обновление событий приложения
       async function ensureEventBindings() {
-        const configured = scanResults.filter(x => x.configured);
-        const requiredEvents = new Set(
-          configured.map(requiredEventFor).filter(Boolean)
-        );
-        log('Нужные события:', [...requiredEvents]);
-        if (!requiredEvents.size) {
-          warn('Нет настроенных сущностей - события не регистрируем');
-          return {
-            bound: [],
-            existing: [],
-            removed: [],
-            errors: []
-          };
-        }
-        const registered = await api('event.get', {});
-        const ours = (Array.isArray(registered) ? registered : []).filter(item => item.handler === HANDLER_URL);
-        log('Все зарегистрированные события приложения:', registered);
-        log('События на наш обработчик:', ours);
         const result = {
           bound: [],
           existing: [],
           removed: [],
           errors: []
         };
+
+        const registered = await api('event.get', {});
+        const allEvents = Array.isArray(registered) ? registered : [];
+
+        log('Все зарегистрированные события:', allEvents);
+
+        const oldBindings = allEvents.filter(item => item.handler === OLD_HANDLER_URL);
+
+        for (const binding of oldBindings) {
+          try {
+            const params = {
+              event: binding.event,
+              handler: OLD_HANDLER_URL
+            };
+
+            if (binding.auth_type !== undefined && binding.auth_type !== null) {
+              params.auth_type = binding.auth_type;
+            }
+
+            await api('event.unbind', params);
+            result.removed.push(binding.event);
+            log('Удалён старый обработчик:', binding.event);
+          } catch (error) {
+            result.errors.push(binding.event + ': не удалось удалить старый обработчик: ' + error.message);
+            logError('Ошибка удаления старого обработчика:', binding, error);
+          }
+        }
+
+        const configured = scanResults.filter(x => x.configured);
+        const requiredEvents = new Set(configured.map(requiredEventFor).filter(Boolean));
+
+        log('Нужные события:', [...requiredEvents]);
+
+        const newBindings = allEvents.filter(item => item.handler === HANDLER_URL);
+
         for (const eventName of requiredEvents) {
           try {
-            const matches = ours.filter(item =>
-              String(item.event).toUpperCase() === eventName
-            );
+            const matches = newBindings.filter(item => String(item.event).toUpperCase() === eventName);
+
             if (matches.length) {
               result.existing.push(eventName);
-              if (matches.length > 1) {
-                warn('Найдены дубли регистрации:', eventName, matches);
-                if (!isAdminUser) {
-                  result.errors.push(
-                    eventName + ': зарегистрировано ' + matches.length + ' раза, удалить дубли может только администратор - откройте приложение под администратором'
-                  );
-                  continue;
-                }
-                for (const duplicate of matches.slice(1)) {
-                  await api('event.unbind', {
-                    event: eventName,
-                    handler: HANDLER_URL,
-                    auth_type: duplicate.auth_type
-                  });
-                  result.removed.push(eventName + ' (auth_type ' + duplicate.auth_type + ')');
-                }
-              }
               continue;
             }
+
             const bindParams = {
               event: eventName,
               handler: HANDLER_URL
             };
+
             if (isAdminUser && currentUserId) {
               bindParams.auth_type = currentUserId;
             }
+
             await api('event.bind', bindParams);
             result.bound.push(eventName);
           } catch (error) {
@@ -465,12 +481,11 @@ header('Content-Type: text/html; charset=utf-8');
             result.errors.push(eventName + ': ' + error.message);
           }
         }
+
         return result;
       }
 
-      function isNumericType(type) {
-        return NUMERIC_TYPES.includes(String(type).toLowerCase());
-      }
+      // Проверка служебных полей стандартной CRM-сущности
       async function inspectStandard(entity) {
         const fields = await getAll(entity.method);
 
@@ -516,6 +531,7 @@ header('Content-Type: text/html; charset=utf-8');
         };
       }
 
+      // Проверка служебных полей смарт-процесса
       async function inspectSmart(entity) {
         const data = await api('userfieldconfig.list', {
           moduleId: 'crm',
@@ -557,6 +573,7 @@ header('Content-Type: text/html; charset=utf-8');
         };
       }
 
+      // Загрузка стандартных сущностей и смарт-процессов CRM
       async function loadEntities() {
         const standard = STANDARD_ENTITIES.map(e => ({
           ...e
@@ -610,6 +627,8 @@ header('Content-Type: text/html; charset=utf-8');
         $('deleteButton').disabled = true;
         $('settingButton').disabled = true;
       }
+
+      // Обновление статусов
       async function refreshStatus() {
         setBusy(true);
         $('configured').textContent = 'Проверка полей…';
@@ -672,6 +691,7 @@ header('Content-Type: text/html; charset=utf-8');
         updateCreateButton();
       }
 
+      // Рендер списка настроенных и не настроенных сущностей
       function renderList(containerId, list, configured) {
         const container = $(containerId);
         if (!list.length) {
@@ -734,11 +754,20 @@ header('Content-Type: text/html; charset=utf-8');
 
       function updateCreateButton() {
         const key = $('entitySelect').value;
-        $('createButton').disabled = busy || !key;
-        $('deleteButton').disabled = busy || !$('entitySelect').value;
-        $('settingButton').disabled = busy || !$('entitySelect').value;
-      }
+        const selected = scanResults.find(item => item.key === key);
+        const isConfigured = Boolean(selected?.configured);
 
+        $('createButton').innerHTML = isConfigured ?
+          '<i data-lucide="refresh-cw"></i> Обновить' :
+          '<i data-lucide="check"></i> Сохранить';
+
+        lucide.createIcons();
+
+        $('createButton').disabled = busy || !key;
+        $('deleteButton').disabled = busy || !key;
+        $('settingButton').disabled = busy || !key;
+        $('migrateButton').disabled = busy;
+      }
 
       function getFieldLabel(field) {
         const labels = [field.title, field.formLabel, field.EDIT_FORM_LABEL, field.LIST_COLUMN_LABEL, field.LIST_FILTER_LABEL, field.editFormLabel];
@@ -752,83 +781,60 @@ header('Content-Type: text/html; charset=utf-8');
         return field.FIELD_NAME || field.fieldName || '';
       }
 
-      async function loadEntityFields(entity) {
-        currentEntityFields = [];
-        if (!entity) return;
+      function toCamelCaseUf(fieldName) {
+        if (!fieldName || !/^UF_CRM_/i.test(fieldName)) return fieldName;
 
-        try {
-          let fields = [];
-          let userFields = [];
+        const match = fieldName.match(/^UF_CRM_(?:(\d+)_)?(.+)$/i);
+        if (!match) return fieldName;
 
-          if (entity.kind === 'smart') {
-            const data = await api('crm.item.fields', {
-              entityTypeId: Number(entity.entityTypeId)
-            });
-            const result = data.fields || {};
+        const prefix = 'ufCrm' + (match[1] || '');
+        const suffix = match[2];
 
-            fields = Object.entries(result).map(([id, field]) => ({
-              id,
-              name: getFieldLabel({
-                ...field,
-                FIELD_NAME: id
-              })
-            }));
+        if (/^\d+$/.test(suffix)) return prefix + '_' + suffix;
 
-            userFields = Object.entries(result)
-              .filter(([id, field]) => id.startsWith('UF_CRM_') && isSupportedFieldType(field))
-              .map(([id, field]) => ({
-                id,
-                name: getFieldLabel({
-                  ...field,
-                  FIELD_NAME: id
-                })
-              }));
-          } else {
-            const method = entity.method.replace('.userfield.list', '.fields');
-            const data = await api(method);
-
-            fields = Object.entries(data || {}).map(([id, field]) => ({
-              id,
-              name: getFieldLabel({
-                ...field,
-                FIELD_NAME: id
-              })
-            }));
-
-            const rawFields = await getAll(entity.method);
-
-            const detailedFields = await Promise.all(
-              rawFields.map(field => api(entity.method.replace('.list', '.get'), {
-                id: field.ID
-              }))
-            );
-
-            userFields = detailedFields.map(field => field.field || field).filter(field => isSupportedFieldType(field)).map(field => ({
-              id: field.FIELD_NAME,
-              name: getFieldLabel(field)
-            }));
-          }
-
-          const uniqueFields = new Map();
-
-          [...fields, ...userFields].forEach(field => {
-            if (!field.id || !field.name) return;
-            const existing = uniqueFields.get(field.id);
-            if (!existing || field.name !== field.id) uniqueFields.set(field.id, field);
-          });
-
-          currentEntityFields = Array.from(uniqueFields.values());
-
-          renderEntityFieldsReference($('fieldSearch')?.value || '');
-
-          console.log('CURRENT ENTITY FIELDS:', currentEntityFields);
-
-        } catch (error) {
-          console.error('Ошибка загрузки полей сущности:', error);
-        }
+        return prefix + suffix.toLowerCase().split('_').map(part => part.charAt(0).toUpperCase() + part.slice(1)).join('');
       }
 
+      function toCamelCaseField(fieldName) {
+        if (!fieldName) return fieldName;
+        if (/^UF_CRM_/i.test(fieldName)) return toCamelCaseUf(fieldName);
+        return fieldName.toLowerCase().replace(/_([a-z0-9])/g, (_, char) => char.toUpperCase());
+      }
 
+      // Загрузка и фильтрация полей CRM-сущности
+      async function loadEntityFields(entity) {
+        if (!entity || entity.entityTypeId == null || entity.entityTypeId === '' || !Number.isInteger(Number(entity.entityTypeId))) {
+          throw new Error('Не определён entityTypeId для CRM-сущности: ' + (entity?.title || 'неизвестная сущность'));
+        }
+
+        const result = await api('crm.item.fields', {
+          entityTypeId: Number(entity.entityTypeId)
+        });
+        const fieldsInfo = result?.fields ?? {};
+        const fields = [];
+
+        const normalizeFieldId = value => String(value).replace(/[^a-z0-9]/gi, '').toLowerCase();
+
+        for (const [id, info] of Object.entries(fieldsInfo)) {
+          const normalizedId = normalizeFieldId(id);
+          const isInternalField = FIELD_DEFINITIONS.some(def => normalizedId.endsWith(normalizeFieldId(def.name)));
+          if (isInternalField) continue;
+
+          const field = {
+            id,
+            name: info.title ?? info.formLabel ?? info.listColumnLabel ?? id,
+            type: String(info.type ?? info.userTypeId ?? '').toLowerCase()
+          };
+
+          fields.push(field);
+        }
+
+        entity.fields = fields;
+        currentEntityFields = fields;
+        renderEntityFieldsReference($('fieldSearch').value);
+      }
+
+      // Загрузка сохранённых настроек нумерации выбранной сущности
       async function loadTextDefaultsForSelectedEntity() {
         const key = $('entitySelect').value;
         const selected = scanResults.find(item => item.key === key);
@@ -843,31 +849,44 @@ header('Content-Type: text/html; charset=utf-8');
           return value == null ? '' : String(value);
         };
 
-        const readName = fieldStatus => {
-          if (!fieldStatus || !fieldStatus.field) return '';
-          const value = fieldStatus.field.EDIT_FORM_LABEL.ru || null;
-          return value == null ? '' : String(value);
+        const readName = async fieldStatus => {
+          if (!fieldStatus?.field) return '';
+          const field = fieldStatus.field;
+          const getLabel = value => typeof value === 'string' ? value : value?.ru || value?.en || (value && Object.values(value).find(v => typeof v === 'string')) || '';
+          let label = getLabel(field.editFormLabel || field.EDIT_FORM_LABEL) || getLabel(field.listColumnLabel || field.LIST_COLUMN_LABEL) || getLabel(field.listFilterLabel || field.LIST_FILTER_LABEL);
+          if (label) return label;
+          const id = field.id || field.ID;
+          if (id) {
+            try {
+              const result = await api('userfieldconfig.get', {
+                moduleId: 'crm',
+                id
+              });
+              const configField = result?.field || {};
+              label = getLabel(configField.editFormLabel || configField.EDIT_FORM_LABEL) || getLabel(configField.listColumnLabel || configField.LIST_COLUMN_LABEL) || getLabel(configField.listFilterLabel || configField.LIST_FILTER_LABEL);
+              if (label) return label;
+            } catch (error) {
+              log('Не удалось получить название через userfieldconfig.get:', error);
+            }
+          }
+          return field.fieldName || field.FIELD_NAME || fieldStatus.fieldName || '';
         };
 
-        const stringFieldName = selected && selected.fieldsStatus ?
-          selected.fieldsStatus.find(item => item.key === STRING_FIELD_NAME) :
-          null;
-        const fieldName = readName(stringFieldName);
+        const stringFieldName = selected?.fieldsStatus?.find(item => item.key === STRING_FIELD_NAME || item.field?.xmlId === STRING_FIELD_NAME || item.field?.XML_ID === STRING_FIELD_NAME) || null;
+        const fieldName = await readName(stringFieldName);
 
-        const config = selected && selected.fieldsStatus ?
-          selected.fieldsStatus.find(item => item.key === CONFIG_FIELD_NAME) :
-          null;
+        const config = selected?.fieldsStatus?.find(item => item.key === CONFIG_FIELD_NAME || item.field?.xmlId === CONFIG_FIELD_NAME || item.field?.XML_ID === CONFIG_FIELD_NAME) || null;
         const JSONConfig = readDefault(config);
         const dataConfig = JSONConfig == '' ? '' : JSON.parse(JSONConfig);
 
         $('numerationFieldName').value = fieldName == '' ? '' : fieldName;
         $('textFull').value = dataConfig == '' ? '{{НОМЕР}}' : dataConfig.fullText;
         $('minNumber').value = dataConfig == '' ? 1 : dataConfig.minNumber;
-        $('NoOverwriteNumber').checked = dataConfig == '' ? false : dataConfig.NoOverwriteNumber == "Y" ? true : false;
+        $('noOverwriteNumber').checked = dataConfig == '' ? false : dataConfig.noOverwriteNumber == "Y" ? true : false;
         $('continueInternalNumbering').checked = dataConfig == '' ? false : dataConfig.continueInternalNumbering == "Y" ? true : false;
         $('newDateNumeration').value = dataConfig == '' ? 'none' : dataConfig.newDateNumeration || 'none';
 
-        if ($('NoOverwriteNumber').checked) {
+        if ($('noOverwriteNumber').checked) {
           $('continueInternalNumbering').disabled = false;
           $('spanCIN').classList.remove("disabled");
         } else {
@@ -876,6 +895,7 @@ header('Content-Type: text/html; charset=utf-8');
         }
       }
 
+      // Создание служебных полей для стандартной сущности
       async function createStandardField(entity, status, textValues) {
         const results = [];
         const updateMethod = entity.method.replace('.list', '.update');
@@ -959,9 +979,11 @@ header('Content-Type: text/html; charset=utf-8');
         return results;
       }
 
+      // Создание служебных полей для смарт-процесса
       async function createSmartField(entity, status, textValues) {
         const entityId = 'CRM_' + String(entity.configId);
         const results = [];
+        const parsedTextValues = parseNumerationConfig(textValues);
 
         for (const definition of FIELD_DEFINITIONS) {
           const existing = status.fieldsStatus.find(item => item.key === definition.name);
@@ -969,25 +991,28 @@ header('Content-Type: text/html; charset=utf-8');
           const fieldLabel = definition.name === STRING_FIELD_NAME && customLabel ? customLabel : definition.label;
 
           if (existing && existing.exists) {
-            if (!existing.correctType) {
-              warn('Поле смарт-процесса уже существует с другим типом, пропускаем:', existing.fieldName, existing.actualType);
-              continue;
-            }
+            if (!existing.correctType) continue;
 
             if (definition.name === CONFIG_FIELD_NAME) {
               const fieldId = existing.field.id || existing.field.ID;
-              if (!fieldId) {
-                throw new Error('Не найден ID поля ' + existing.fieldName + ' для обновления DEFAULT_VALUE');
-              }
+              if (!fieldId) throw new Error('Не найден ID поля ' + existing.fieldName + ' для обновления DEFAULT_VALUE');
 
               const settings = existing.field.settings || existing.field.SETTINGS || {};
+              const oldRawConfig = settings.DEFAULT_VALUE || '';
+              const currentConfig = oldRawConfig ? parseNumerationConfig(oldRawConfig) : {};
+              const mergedConfig = {
+                ...currentConfig,
+                ...parsedTextValues
+              };
+              const configValue = JSON.stringify(buildNumerationConfig(parsedTextValues.fullText, mergedConfig));
+
               results.push(await api('userfieldconfig.update', {
                 moduleId: 'crm',
                 id: fieldId,
                 field: {
                   settings: {
                     ...settings,
-                    DEFAULT_VALUE: textValues
+                    DEFAULT_VALUE: configValue
                   }
                 }
               }));
@@ -995,17 +1020,21 @@ header('Content-Type: text/html; charset=utf-8');
 
             if (definition.name === STRING_FIELD_NAME) {
               const fieldId = existing.field.ID || existing.field.id;
-              if (!fieldId) {
-                throw new Error('Не найден ID поля ' + existing.fieldName + ' для обновления label');
-              }
+              if (!fieldId) throw new Error('Не найден ID поля ' + existing.fieldName + ' для обновления label');
 
-              results.push(await api(updateMethod, {
+              results.push(await api('userfieldconfig.update', {
                 moduleId: 'crm',
                 id: fieldId,
-                fields: {
-                  EDIT_FORM_LABEL: fieldLabel,
-                  LIST_COLUMN_LABEL: fieldLabel,
-                  LIST_FILTER_LABEL: fieldLabel
+                field: {
+                  editFormLabel: {
+                    ru: fieldLabel
+                  },
+                  listColumnLabel: {
+                    ru: fieldLabel
+                  },
+                  listFilterLabel: {
+                    ru: fieldLabel
+                  }
                 }
               }));
             }
@@ -1013,10 +1042,8 @@ header('Content-Type: text/html; charset=utf-8');
             continue;
           }
 
-          const editInList = definition.name === CONFIG_FIELD_NAME ? 'N' : 'Y';
-
           const field = {
-            entityId: entityId,
+            entityId,
             fieldName: 'UF_' + entityId + '_' + definition.name,
             userTypeId: definition.type,
             xmlId: definition.name,
@@ -1024,7 +1051,7 @@ header('Content-Type: text/html; charset=utf-8');
             multiple: 'N',
             mandatory: 'N',
             showFilter: 'N',
-            editInList: editInList,
+            editInList: definition.name === CONFIG_FIELD_NAME ? 'N' : 'Y',
             isSearchable: 'N',
             editFormLabel: {
               ru: fieldLabel
@@ -1033,43 +1060,39 @@ header('Content-Type: text/html; charset=utf-8');
 
           if (definition.name === CONFIG_FIELD_NAME) {
             field.settings = {
-              DEFAULT_VALUE: textValues
+              DEFAULT_VALUE: JSON.stringify(buildNumerationConfig(parsedTextValues.fullText, parsedTextValues))
             };
           }
 
           results.push(await api('userfieldconfig.add', {
             moduleId: 'crm',
-            field: field
+            field
           }));
         }
 
         return results;
       }
 
+      // Создание и настройка служебных полей выбранной сущности
       async function createSelectedField() {
         const key = $('entitySelect').value;
         const entity = entities.find(item => item.key === key);
         if (!entity || busy) return;
 
-        const textValues = `{
-          "fullText": "${$('textFull').value}",
-          "NoOverwriteNumber": "${$('NoOverwriteNumber').checked ? "Y" : "N"}",
-          "continueInternalNumbering": "${$('continueInternalNumbering').checked ? "Y" : "N"}",
-          "minNumber": ${$('minNumber').value},
-          "newDateNumeration": "${$('newDateNumeration').value}"
-        }`;
+        const textValues = JSON.stringify(buildNumerationConfig($('textFull').value, {
+          noOverwriteNumber: $('noOverwriteNumber').checked ? 'Y' : 'N',
+          continueInternalNumbering: $('continueInternalNumbering').checked ? 'Y' : 'N',
+          minNumber: Number($('minNumber').value),
+          newDateNumeration: $('newDateNumeration').value
+        }));
 
         setBusy(true);
         setMessage('Проверяем поля, создаём недостающие…');
 
         try {
-          const status = entity.kind === 'smart' ?
-            await inspectSmart(entity) :
-            await inspectStandard(entity);
+          const status = entity.kind === 'smart' ? await inspectSmart(entity) : await inspectStandard(entity);
 
-          const changed = entity.kind === 'smart' ?
-            await createSmartField(entity, status, textValues) :
-            await createStandardField(entity, status, textValues);
+          const saveResults = entity.kind === 'smart' ? await createSmartField(entity, status, textValues) : await createStandardField(entity, status, textValues);
 
           await refreshStatus();
 
@@ -1123,13 +1146,10 @@ header('Content-Type: text/html; charset=utf-8');
           Y: String(date.getFullYear())
         };
 
-        // Без формата — полная дата
         if (!format) {
           return `${values.d}.${values.m}.${values.Y}`;
         }
 
-        // Заменяем только обозначения даты,
-        // сохраняя все остальные символы
         return format.replace(/[dmMY]/g, char => values[char]);
       }
 
@@ -1162,15 +1182,10 @@ header('Content-Type: text/html; charset=utf-8');
         $('finalNumber').innerText = txtFull;
       }
 
-
-      /*
-       * Удаляет созданные приложением поля выбранной CRM-сущности.
-       * Удаляются только поля из FIELD_DEFINITIONS.
-       */
+      // Удаление служебных полей для стандартной сущности
       async function deleteStandardField(entity, status) {
         const results = [];
 
-        // crm.deal.userfield.list -> crm.deal.userfield.delete
         const deleteMethod = entity.method.replace('.list', '.delete');
 
         for (const definition of FIELD_DEFINITIONS) {
@@ -1204,6 +1219,7 @@ header('Content-Type: text/html; charset=utf-8');
         return results;
       }
 
+      // Удаление служебных полей для смарт-процесса
       async function deleteSmartField(entity, status) {
         const results = [];
 
@@ -1252,9 +1268,6 @@ header('Content-Type: text/html; charset=utf-8');
           return result;
         }
 
-        // Проверяем остальные сущности, кроме удаляемой.
-        // Например, ONCRMDYNAMICITEMADD может использоваться
-        // несколькими смарт-процессами.
         const stillRequired = scanResults.some(item =>
           item.key !== entity.key &&
           item.configured &&
@@ -1281,7 +1294,6 @@ header('Content-Type: text/html; charset=utf-8');
               handler: HANDLER_URL
             };
 
-            // Сохраняем контекст регистрации, если он присутствует.
             if (
               binding.auth_type !== undefined &&
               binding.auth_type !== null
@@ -1306,6 +1318,7 @@ header('Content-Type: text/html; charset=utf-8');
         return result;
       }
 
+      // Удаление служебных полей и ненужных регистраций событий выбранной сущности
       async function deleteSelectedField() {
         const key = $('entitySelect').value;
         const entity = entities.find(item => item.key === key);
@@ -1325,21 +1338,16 @@ header('Content-Type: text/html; charset=utf-8');
         setMessage('Удаляем поля и проверяем регистрации событий…');
 
         try {
-          // Повторно проверяем актуальное состояние полей.
           const status = entity.kind === 'smart' ?
             await inspectSmart(entity) :
             await inspectStandard(entity);
 
-          // Удаляем поля в зависимости от типа сущности.
           const deletedFields = entity.kind === 'smart' ?
             await deleteSmartField(entity, status) :
             await deleteStandardField(entity, status);
 
-          // Отвязываем событие, только если оно больше
-          // не требуется другим настроенным сущностям.
           const eventResult = await removeEventBindingsForEntity(entity);
 
-          // Перепроверяем поля и обновляем интерфейс.
           await refreshStatus();
 
           const messages = [
@@ -1386,10 +1394,270 @@ header('Content-Type: text/html; charset=utf-8');
         }
       }
 
+      const LEGACY_BEFORE_FIELD = 'TEXT_BEFORE_AUTO_NUMERATION';
+      const LEGACY_AFTER_FIELD = 'TEXT_AFTER_AUTO_NUMERATION';
+
+      function getFieldSettings(field) {
+        return field ? (field.SETTINGS || field.settings || {}) : {};
+      }
+
+      function getFieldId(field) {
+        return field ? (field.ID || field.id) : null;
+      }
+
+      function getFieldName(field, smart) {
+        return smart ? field.fieldName : field.FIELD_NAME;
+      }
+
+      function getEntityFieldName(entity, name) {
+        return entity.kind === 'smart' ? 'UF_CRM_' + entity.configId + '_' + name : 'UF_CRM_' + name;
+      }
+
+      async function getMigrationFields(entity) {
+        if (entity.kind === 'smart') {
+          const data = await api('userfieldconfig.list', {
+            moduleId: 'crm',
+            filter: {
+              entityId: 'CRM_' + entity.configId
+            }
+          });
+          return data && Array.isArray(data.fields) ? data.fields : [];
+        }
+        return await getAll(entity.method);
+      }
+
+      function getFieldDefault(field) {
+        const value = getFieldSettings(field).DEFAULT_VALUE;
+        return value == null ? '' : String(value);
+      }
+
+      function parseNumerationConfig(value) {
+        if (!value) return {};
+        let config;
+        try {
+          config = typeof value === 'string' ? JSON.parse(value) : value;
+        } catch (error) {
+          throw new Error('В CONFIG_AUTO_NUMERATION хранится некорректный JSON. Автоматическая миграция остановлена, старые поля не удалены.');
+        }
+        if (!config || typeof config !== 'object' || Array.isArray(config)) throw new Error('Некорректная структура CONFIG_AUTO_NUMERATION.');
+        return config;
+      }
+
+      function buildNumerationConfig(fullText, existingConfig = {}) {
+        return {
+          fullText,
+          noOverwriteNumber: existingConfig.noOverwriteNumber === 'Y' ? 'Y' : 'N',
+          continueInternalNumbering: existingConfig.continueInternalNumbering === 'Y' ? 'Y' : 'N',
+          minNumber: existingConfig.minNumber == null || existingConfig.minNumber === '' ? 0 : Number(existingConfig.minNumber),
+          newDateNumeration: ['none', 'day', 'month', 'year'].includes(existingConfig.newDateNumeration) ? existingConfig.newDateNumeration : 'none'
+        };
+      }
+
+      async function updateNumerationConfig(entity, configField, configValue) {
+        const id = getFieldId(configField);
+        if (!id) throw new Error('Не найден ID CONFIG_AUTO_NUMERATION.');
+
+        if (entity.kind === 'smart') {
+          return await api('userfieldconfig.update', {
+            moduleId: 'crm',
+            id,
+            field: {
+              settings: {
+                ...getFieldSettings(configField),
+                DEFAULT_VALUE: configValue
+              }
+            }
+          });
+        }
+
+        return await api(entity.method.replace('.list', '.update'), {
+          id,
+          fields: {
+            SETTINGS: {
+              ...getFieldSettings(configField),
+              DEFAULT_VALUE: configValue
+            }
+          }
+        });
+      }
+
+      // Сохранение и проверка конфигурации при обновлении нумерации
+      async function saveMigrationConfig(entity, configField, fullText) {
+        const existingConfig = parseNumerationConfig(getFieldDefault(configField));
+        const config = buildNumerationConfig(fullText, existingConfig);
+        const configValue = JSON.stringify(config);
+
+        if (configField) {
+          await updateNumerationConfig(entity, configField, configValue);
+        } else if (entity.kind === 'smart') {
+          await api('userfieldconfig.add', {
+            moduleId: 'crm',
+            field: {
+              entityId: 'CRM_' + entity.configId,
+              fieldName: getEntityFieldName(entity, 'CONFIG_AUTO_NUMERATION'),
+              userTypeId: 'string',
+              xmlId: 'CONFIG_AUTO_NUMERATION',
+              sort: 130,
+              multiple: 'N',
+              mandatory: 'N',
+              showFilter: 'N',
+              editInList: 'Y',
+              isSearchable: 'N',
+              editFormLabel: {
+                ru: 'Конфигурация автонумерации'
+              },
+              settings: {
+                DEFAULT_VALUE: configValue
+              }
+            }
+          });
+        } else {
+          await api(entity.addMethod, {
+            fields: {
+              FIELD_NAME: 'CONFIG_AUTO_NUMERATION',
+              USER_TYPE_ID: 'string',
+              XML_ID: 'CONFIG_AUTO_NUMERATION',
+              SORT: 130,
+              MULTIPLE: 'N',
+              MANDATORY: 'N',
+              SHOW_FILTER: 'N',
+              EDIT_IN_LIST: 'Y',
+              IS_SEARCHABLE: 'N',
+              LABEL: 'Конфигурация автонумерации',
+              SETTINGS: {
+                DEFAULT_VALUE: configValue
+              }
+            }
+          });
+        }
+
+        const fieldsAfterSave = await getMigrationFields(entity);
+        const savedConfig = fieldsAfterSave.find(field => getFieldName(field, entity.kind === 'smart') === getEntityFieldName(entity, 'CONFIG_AUTO_NUMERATION'));
+
+        if (!savedConfig) throw new Error('Поле CONFIG_AUTO_NUMERATION не найдено после сохранения.');
+
+        const savedValue = parseNumerationConfig(getFieldDefault(savedConfig));
+
+        for (const [key, value] of Object.entries(config)) {
+          if (savedValue[key] !== value) throw new Error('Проверка конфигурации не пройдена: параметр ' + key + ' не совпадает.');
+        }
+      }
+
+      async function deleteLegacyField(entity, field) {
+        const id = getFieldId(field);
+        if (!id) throw new Error('Не найден ID старого поля ' + getFieldName(field, entity.kind === 'smart'));
+        if (entity.kind === 'smart') {
+          await api('userfieldconfig.delete', {
+            moduleId: 'crm',
+            id
+          });
+        } else {
+          await api(entity.method.replace('.list', '.delete'), {
+            id
+          });
+        }
+      }
+
+      // Перенос старых настроек нумерации одной сущности
+      async function migrateLegacyEntity(entity) {
+        const fields = await getMigrationFields(entity);
+        const smart = entity.kind === 'smart';
+        const beforeName = getEntityFieldName(entity, LEGACY_BEFORE_FIELD);
+        const afterName = getEntityFieldName(entity, LEGACY_AFTER_FIELD);
+        const configName = getEntityFieldName(entity, 'CONFIG_AUTO_NUMERATION');
+        const beforeField = fields.find(field => getFieldName(field, smart) === beforeName);
+        const afterField = fields.find(field => getFieldName(field, smart) === afterName);
+        const configField = fields.find(field => getFieldName(field, smart) === configName);
+
+        if (!beforeField && !afterField) return {
+          status: 'skipped',
+          title: entity.title,
+          reason: 'Старые поля не найдены'
+        };
+
+        if (configField) {
+          const existingConfig = parseNumerationConfig(getFieldDefault(configField));
+          if (typeof existingConfig.fullText === 'string' && existingConfig.fullText.trim() !== '') {
+            return {
+              status: 'skipped',
+              title: entity.title,
+              reason: 'В новой конфигурации уже заполнен fullText; старые поля оставлены'
+            };
+          }
+        }
+
+        const before = getFieldDefault(beforeField);
+        const after = getFieldDefault(afterField);
+        const fullText = before + '{{НОМЕР}}' + after;
+
+        await saveMigrationConfig(entity, configField, fullText);
+
+        if (beforeField) await deleteLegacyField(entity, beforeField);
+        if (afterField) await deleteLegacyField(entity, afterField);
+
+        return {
+          status: 'success',
+          title: entity.title,
+          fullText
+        };
+      }
+
+      // Запуск обновления старых настроек для всех сущностей
+      async function migrateLegacyEntities() {
+        if (busy) return;
+
+        const confirmed = window.confirm('Будут найдены старые настройки нумерации во всех CRM-сущностях и смарт-процессах. Их значения будут перенесены в новую конфигурацию. После успешной проверки старые настройки будут удалены. Продолжить?');
+        if (!confirmed) return;
+
+        setBusy(true);
+        setMessage('Выполняется обновление старой версии нумератора…');
+        const results = [];
+
+        try {
+          for (const entity of entities) {
+            try {
+              const result = await migrateLegacyEntity(entity);
+              results.push(result);
+              log('Результат миграции:', result);
+            } catch (error) {
+              const result = {
+                status: 'error',
+                title: entity.title,
+                reason: error.message
+              };
+              results.push(result);
+              logError('Ошибка миграции сущности:', entity.title, error);
+            }
+          }
+
+          await refreshStatus();
+
+          const migrated = results.filter(item => item.status === 'success');
+          const skipped = results.filter(item => item.status === 'skipped');
+          const errors = results.filter(item => item.status === 'error');
+          const lines = [
+            'Обновление старой версии завершено.',
+            'Успешно обновлено: ' + migrated.length,
+            'Пропущено: ' + skipped.length,
+            'Ошибок: ' + errors.length
+          ];
+
+          if (skipped.length) lines.push('\nПропущены:\n' + skipped.map(item => item.title + ': ' + item.reason).join('\n'));
+          if (errors.length) lines.push('\nОшибки:\n' + errors.map(item => item.title + ': ' + item.reason).join('\n'));
+          setMessage(lines.join('\n'), errors.length ? 'warning' : 'ok');
+        } catch (error) {
+          logError('Миграция завершилась с ошибкой:', error);
+          setMessage('Ошибка миграции: ' + error.message, 'bad');
+        } finally {
+          setBusy(false);
+          updateCreateButton();
+        }
+      }
 
 
-
-      // Ивенты
+      /**
+       * ОБРАБОТЧИКИ
+       */
       $('entitySelect').addEventListener('change', async () => {
         await loadTextDefaultsForSelectedEntity();
         updateCreateButton();
@@ -1412,8 +1680,8 @@ header('Content-Type: text/html; charset=utf-8');
         $('settingsSection').classList.toggle('collapsed');
       });
       $('deleteButton').addEventListener('click', deleteSelectedField);
-      $('NoOverwriteNumber').addEventListener('change', () => {
-        if ($('NoOverwriteNumber').checked) {
+      $('noOverwriteNumber').addEventListener('change', () => {
+        if ($('noOverwriteNumber').checked) {
           $('continueInternalNumbering').disabled = false;
           $('spanCIN').classList.remove("disabled");
         } else {
@@ -1421,7 +1689,7 @@ header('Content-Type: text/html; charset=utf-8');
           $('spanCIN').classList.add("disabled");
         }
       });
-
+      $('migrateButton').addEventListener('click', migrateLegacyEntities);
 
       document.querySelectorAll('.entity-tabs .tab').forEach(tab => {
         tab.addEventListener('click', () => {
@@ -1434,7 +1702,10 @@ header('Content-Type: text/html; charset=utf-8');
         });
       });
 
-      // Уведомления
+
+      /**
+       * УВЕДОМЛЕНИЯ
+       */
       if (window.self === window.top) {
         warn('Страница открыта вне Битрикс24 - BX24.js работает только во фрейме портала');
         setMessage('Страница открыта напрямую, а не из Битрикс24. Откройте приложение в портале: меню "Приложения" -> "Авто нумерация".', 'bad');
@@ -1455,7 +1726,6 @@ header('Content-Type: text/html; charset=utf-8');
             BX24.installFinish();
           });
       });
-
 
     })();
   </script>

@@ -24,6 +24,7 @@ const STANDARD_EVENTS = [
 const NUMERIC_FIELD_TYPES = ['integer', 'double'];
 $requestId = substr(bin2hex(random_bytes(4)), 0, 8);
 $startedAt = microtime(true);
+$portalLogFile = null;
 header('Content-Type: application/json; charset=utf-8');
 
 /**
@@ -38,24 +39,45 @@ function maskToken(string $value): string
     return substr($value, 0, 4) . '...' . substr($value, -4) . ' (len ' . strlen($value) . ')';
 }
 
-function logMessage(string $level, string $message, array $context = []): void
+function setPortalLog(string $portalId): void
 {
-    global $requestId;
+    global $portalLogFile;
 
-    if (!is_dir(LOG_DIR)) {
-        @mkdir(LOG_DIR, 0750, true);
+    if ($portalId === '') return;
+
+    $portalDir = LOG_DIR . '/' . hash('sha256', $portalId);
+
+    if (!is_dir($portalDir) && !@mkdir($portalDir, 0750, true) && !is_dir($portalDir)) {
+        error_log('Не удалось создать директорию логов: ' . $portalDir);
+        return;
     }
 
-    if (is_file(LOG_FILE) && filesize(LOG_FILE) > LOG_MAX_BYTES) {
-        @rename(LOG_FILE, LOG_FILE . '.1');
+    $portalLogFile = $portalDir . '/handler.log';
+}
+
+function logMessage(string $level, string $message, array $context = []): void
+{
+    global $requestId, $portalLogFile;
+
+    $logFile = $portalLogFile ?: LOG_FILE;
+    $logDir = dirname($logFile);
+
+    if (!is_dir($logDir) && !@mkdir($logDir, 0750, true) && !is_dir($logDir)) {
+        error_log('Не удалось создать директорию логов: ' . $logDir);
+        return;
+    }
+
+    if (is_file($logFile) && filesize($logFile) > LOG_MAX_BYTES) {
+        @rename($logFile, $logFile . '.1');
     }
 
     $line = date('Y-m-d H:i:s') . ' [' . $requestId . '] ' . str_pad($level, 5) . ' ' . $message;
+
     if ($context) {
         $line .= ' | ' . json_encode($context, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     }
 
-    @file_put_contents(LOG_FILE, $line . PHP_EOL, FILE_APPEND | LOCK_EX);
+    @file_put_contents($logFile, $line . PHP_EOL, FILE_APPEND | LOCK_EX);
 }
 
 function respond(int $status, array $body): void
@@ -242,6 +264,8 @@ $accessToken = (string) ($auth['access_token'] ?? '');
 $applicationToken = (string) ($auth['application_token'] ?? '');
 $endpoint = (string) ($auth['client_endpoint'] ?? '');
 $domain = (string) ($auth['domain'] ?? '');
+$memberId = (string) ($auth['member_id'] ?? '');
+$portalId = $memberId !== '' ? $memberId : $domain;
 
 if ($accessToken === '' || $applicationToken === '' || $endpoint === '') {
     logMessage('WARN', 'В событии отсутствуют необходимые данные авторизации');
@@ -268,12 +292,17 @@ try {
             'options' => [APP_TOKEN_OPTION => $applicationToken],
         ]);
 
+        setPortalLog($portalId);
+        logMessage('INFO', 'Портал зарегистрирован для логирования', ['domain' => $domain]);
+
         respond(200, ['ok' => true, 'message' => 'Application token saved']);
     }
 
     $storedToken = getResult(restCall($endpoint, 'app.option.get', $accessToken, [
         'option' => APP_TOKEN_OPTION,
     ]));
+    setPortalLog($portalId);
+    logMessage('INFO', 'Портал идентифицирован', ['domain' => $domain]);
 
     if (!is_string($storedToken) || $storedToken === '') {
 
